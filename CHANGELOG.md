@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0](https://github.com/sourceblender/musubi/compare/v1.29.0...v1.30.0) (2026-12-23)
+
+
+### Features
+
+* **tei:** optional bearer-token auth for TEI behind a gateway ([#931](https://github.com/sourceblender/musubi/issues/931)) ([c25c87e](https://github.com/sourceblender/musubi/commit/c25c87eb9af83d36cc82b17f7dd7354e7721955b))
+
 ## [1.29.0](https://github.com/sourceblender/musubi/compare/v1.28.0...v1.29.0) (2026-10-02)
 
 
