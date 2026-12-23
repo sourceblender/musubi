@@ -533,7 +533,7 @@ def build_tei_clients(
     dense_url: str,
     sparse_url: str,
     reranker_url: str,
-    basic_auth: tuple[str, str] | None = None,
+    auth: httpx.Auth | None = None,
     info_timeout: float = _DEFAULT_INFO_TIMEOUT,
 ) -> TEIClients:
     """Construct production clients from each deployed TEI ``/info`` contract.
@@ -541,8 +541,11 @@ def build_tei_clients(
     Direct client constructors retain explicit static ceilings for tests and
     deliberately pinned callers. Production surfaces use this factory so the
     deployed service, rather than a duplicated constant, sets each ceiling.
+
+    ``auth`` is the resolved TEI auth (``Settings.tei_auth``): Basic, bearer
+    or ``None``. It is applied to the ``/info`` probes and to all three
+    clients, so every TEI request carries the same credential as a header.
     """
-    auth = httpx.BasicAuth(*basic_auth) if basic_auth is not None else None
     with httpx.Client(timeout=info_timeout, auth=auth) as info_client:
         dense_batch_size = _discover_max_client_batch_size(
             info_client,

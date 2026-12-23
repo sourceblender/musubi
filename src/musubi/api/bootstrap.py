@@ -30,7 +30,7 @@ call from a hot reload.
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI
 from qdrant_client import QdrantClient
@@ -67,6 +67,9 @@ from musubi.store.immutable_vectors import (
     register_immutable_vector_dispatch,
 )
 from musubi.store.names import collection_for_plane
+
+if TYPE_CHECKING:
+    import httpx
 
 _DEFAULT_RETRY_ATTEMPTS = 5
 _DEFAULT_RETRY_BACKOFF_S = 1.0
@@ -129,7 +132,7 @@ def _probe_qdrant(client: QdrantClient) -> None:
     client.get_collections()
 
 
-def _probe_tei(dense_url: str, basic_auth: tuple[str, str] | None = None) -> None:
+def _probe_tei(dense_url: str, auth: httpx.Auth | None = None) -> None:
     """Cheap synchronous probe: GET ``{dense_url}/health``. Bootstrap
     runs from sync context inside ``create_app()``; the TEI clients
     are async (uvicorn loop), so we can't call them with
@@ -138,7 +141,6 @@ def _probe_tei(dense_url: str, basic_auth: tuple[str, str] | None = None) -> Non
     docker healthcheck uses."""
     import httpx
 
-    auth = httpx.BasicAuth(*basic_auth) if basic_auth is not None else None
     with httpx.Client(timeout=5.0, auth=auth) as client:
         resp = client.get(f"{dense_url.rstrip('/')}/health")
         resp.raise_for_status()
@@ -210,13 +212,13 @@ def bootstrap_production_app(
         dense_url=str(settings.tei_dense_url),
         sparse_url=str(settings.tei_sparse_url),
         reranker_url=str(settings.tei_reranker_url),
-        basic_auth=settings.tei_basic_auth,
+        auth=settings.tei_auth,
     )
     dense = tei_clients.dense
     sparse = tei_clients.sparse
     reranker = tei_clients.reranker
     _retry(
-        lambda: _probe_tei(str(settings.tei_dense_url), settings.tei_basic_auth),
+        lambda: _probe_tei(str(settings.tei_dense_url), settings.tei_auth),
         dep="tei",
         attempts=retry_attempts,
         backoff_s=retry_backoff_s,

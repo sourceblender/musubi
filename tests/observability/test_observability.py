@@ -493,6 +493,91 @@ def _ops_status_client_for_settings(
     return TestClient(app)
 
 
+def test_ops_status_sends_tei_bearer_token_to_tei_probes_only(
+    obs_settings: Any,
+    obs_qdrant: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ops health check uses the resolved ``settings.tei_auth``: a
+    bearer-token deployment sends ``Authorization: Bearer`` on every TEI
+    probe and never leaks it to Ollama."""
+    from pydantic import SecretStr
+
+    from musubi.api.app import create_app
+    from musubi.api.dependencies import get_qdrant_client, get_settings_dep
+    from musubi.api.routers import ops as ops_router_mod
+    from musubi.config import get_settings as _get_settings
+    from musubi.observability import health as health_mod
+
+    settings = obs_settings.model_copy(update={"tei_bearer_token": SecretStr("sk-do-not-log-this")})
+    _get_settings.cache_clear()
+    monkeypatch.setattr("musubi.config.get_settings", lambda: settings)
+    monkeypatch.setattr("musubi.api.routers.ops.get_settings", lambda: settings)
+
+    seen: dict[str, httpx.Request] = {}
+    real_check = health_mod.check_component_health
+
+    def _capturing_check(
+        *,
+        name: str,
+        url: str,
+        auth: httpx.Auth | None = None,
+        transport: object | None = None,
+        timeout: float = 1.5,
+    ) -> object:
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen[name] = request
+            return httpx.Response(200, json={"status": "ok"})
+
+        return real_check(
+            name=name,
+            url=url,
+            auth=auth,
+            transport=httpx.MockTransport(handler),
+            timeout=timeout,
+        )
+
+    monkeypatch.setattr(ops_router_mod, "check_component_health", _capturing_check)
+
+    app = create_app(settings=settings)
+    app.dependency_overrides[get_qdrant_client] = lambda: obs_qdrant
+    app.dependency_overrides[get_settings_dep] = lambda: settings
+    with TestClient(app) as client:
+        resp = client.get("/v1/ops/status")
+
+    assert resp.status_code == 200
+    assert "sk-do-not-log-this" not in resp.text
+    assert set(seen) == {"tei-dense", "tei-sparse", "tei-reranker", "ollama"}
+    for name in ("tei-dense", "tei-sparse", "tei-reranker"):
+        assert seen[name].headers["authorization"] == "Bearer sk-do-not-log-this"
+        assert "sk-do-not-log-this" not in str(seen[name].url)
+    assert "authorization" not in seen["ollama"].headers
+    _get_settings.cache_clear()
+
+
+def test_check_component_health_sends_bearer_token_as_a_header() -> None:
+    from musubi.settings import TEIBearerAuth
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": "ok"})
+
+    component = check_component_health(
+        name="tei-dense",
+        url="https://gateway.example.test/tei/dense/health",
+        auth=TEIBearerAuth("sk-do-not-log-this"),
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert component.healthy is True
+    assert len(seen) == 1
+    assert seen[0].headers["authorization"] == "Bearer sk-do-not-log-this"
+    assert "sk-do-not-log-this" not in str(seen[0].url)
+    assert "sk-do-not-log-this" not in (component.detail or "")
+
+
 def test_ops_status_returns_configured_service_version(
     obs_settings: Any,
     obs_qdrant: Any,

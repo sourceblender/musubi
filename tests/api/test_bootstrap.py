@@ -20,6 +20,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import SecretStr
 
 from musubi.api.bootstrap import (
     BootstrapError,
@@ -263,13 +264,76 @@ def test_bootstrap_tei_health_probe_uses_basic_auth() -> None:
     with patch("httpx.Client") as client_type:
         response = client_type.return_value.__enter__.return_value.get.return_value
         response.raise_for_status.return_value = None
-        _probe_tei("https://inference.example.test/dense", ("musubi-v2", "secret"))
+        _probe_tei(
+            "https://inference.example.test/dense",
+            httpx.BasicAuth("musubi-v2", "secret"),
+        )
 
     auth = client_type.call_args.kwargs["auth"]
     assert isinstance(auth, httpx.BasicAuth)
     client_type.return_value.__enter__.return_value.get.assert_called_once_with(
         "https://inference.example.test/dense/health"
     )
+
+
+def test_bootstrap_tei_health_probe_sends_bearer_token_as_a_header() -> None:
+    from musubi.api.bootstrap import _probe_tei
+    from musubi.settings import TEIBearerAuth
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": "ok"})
+
+    real_client = httpx.Client
+
+    def client_with_mock_transport(**kwargs: Any) -> httpx.Client:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    with patch("httpx.Client", side_effect=client_with_mock_transport):
+        _probe_tei(
+            "https://gateway.example.test/tei/dense",
+            TEIBearerAuth("sk-do-not-log-this"),
+        )
+
+    assert len(seen) == 1
+    assert str(seen[0].url) == "https://gateway.example.test/tei/dense/health"
+    assert seen[0].headers["authorization"] == "Bearer sk-do-not-log-this"
+
+
+def test_bootstrap_wires_settings_tei_auth_into_probe_and_clients(
+    app: FastAPI, settings: Settings, patch_qdrant_ok: Any
+) -> None:
+    """Every TEI path in bootstrap takes the single resolved
+    ``settings.tei_auth`` — the startup probe AND the dense/sparse/reranker
+    client factory — so a bearer-only deployment never falls back to
+    no-auth on one of them."""
+    from musubi.settings import TEIBearerAuth
+
+    bearer_settings = settings.model_copy(
+        update={"tei_bearer_token": SecretStr("sk-do-not-log-this")}
+    )
+    probe_auth: list[Any] = []
+    factory_auth: list[Any] = []
+
+    from musubi.embedding import build_tei_clients as real_factory
+
+    def capture_factory(**kwargs: Any) -> Any:
+        factory_auth.append(kwargs.get("auth"))
+        return real_factory(**kwargs)
+
+    with (
+        patch(
+            "musubi.api.bootstrap._probe_tei",
+            side_effect=lambda _url, auth=None: probe_auth.append(auth),
+        ),
+        patch("musubi.api.bootstrap.build_tei_clients", side_effect=capture_factory),
+    ):
+        bootstrap_production_app(app, bearer_settings, retry_attempts=1, retry_backoff_s=0.0)
+
+    assert len(probe_auth) == 1 and isinstance(probe_auth[0], TEIBearerAuth)
+    assert len(factory_auth) == 1 and isinstance(factory_auth[0], TEIBearerAuth)
 
 
 def test_bootstrap_retry_succeeds_on_second_attempt(

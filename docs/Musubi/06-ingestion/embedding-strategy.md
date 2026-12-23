@@ -17,7 +17,7 @@ Code: `src/musubi/embedding/` (TEI clients, `ChunkedEmbedder`, caches) and `src/
 
 ## Serving
 
-All three models are served by Hugging Face **Text Embeddings Inference (TEI)**, reached over HTTP at `TEI_DENSE_URL`, `TEI_SPARSE_URL` and `TEI_RERANKER_URL`. They can run locally (the optional GPU overlay `deploy/docker/compose.local-gpu.yml` starts `tei-dense`, `tei-sparse` and `tei-reranker`) or on a remote inference host. Optional HTTP Basic auth applies to all three (`TEI_BASIC_AUTH_USERNAME` / `TEI_BASIC_AUTH_PASSWORD`).
+All three models are served by Hugging Face **Text Embeddings Inference (TEI)**, reached over HTTP at `TEI_DENSE_URL`, `TEI_SPARSE_URL` and `TEI_RERANKER_URL`. They can run locally (the optional GPU overlay `deploy/docker/compose.local-gpu.yml` starts `tei-dense`, `tei-sparse` and `tei-reranker`) or on a remote inference host. Optional auth applies to all three, as exactly one of two schemes: HTTP Basic (`TEI_BASIC_AUTH_USERNAME` / `TEI_BASIC_AUTH_PASSWORD`) or a bearer token (`TEI_BEARER_TOKEN`, sent as `Authorization: Bearer <token>`, e.g. a LiteLLM virtual key when TEI sits behind a pass-through gateway). Setting the bearer token together with either Basic variable is rejected at startup. The same resolved credential is sent as a header (never in the URL) on the startup probe, the `/info` batch-size discovery, dense, sparse and reranker calls, and the `/v1/ops/status` health checks.
 
 `EMBEDDING_MODEL`, `SPARSE_MODEL` and `RERANKER_MODEL` record which model each endpoint serves. The model actually loaded is whatever the TEI server was started with.
 

@@ -24,11 +24,33 @@ accessor there preserves the slice spec's two-file contract
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
+import httpx
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class TEIBearerAuth(httpx.Auth):
+    """Send ``Authorization: Bearer <token>`` on every TEI request.
+
+    Used when TEI sits behind a gateway (for example a LiteLLM pass-through
+    route) that authenticates with a bearer key instead of HTTP Basic. The
+    token lives only in the request header: never in the URL, and never in
+    this object's ``repr``.
+    """
+
+    def __init__(self, token: str) -> None:
+        self._auth_header = f"Bearer {token}"
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+        request.headers["Authorization"] = self._auth_header
+        yield request
+
+    def __repr__(self) -> str:
+        return "TEIBearerAuth(token='**********')"
 
 
 class Settings(BaseSettings):
@@ -75,6 +97,15 @@ class Settings(BaseSettings):
     tei_basic_auth_password: SecretStr | None = Field(
         default=None,
         description="Optional Basic-auth password for all three TEI endpoints.",
+    )
+    tei_bearer_token: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Optional bearer token for all three TEI endpoints, sent as "
+            "'Authorization: Bearer <token>' (e.g. a LiteLLM virtual key when "
+            "TEI is reached through a gateway). Mutually exclusive with the "
+            "tei_basic_auth_* fields."
+        ),
     )
     ollama_url: AnyHttpUrl = Field(description="Ollama LLM endpoint.")
 
@@ -433,6 +464,7 @@ class Settings(BaseSettings):
     @field_validator(
         "tei_basic_auth_username",
         "tei_basic_auth_password",
+        "tei_bearer_token",
         mode="before",
     )
     @classmethod
@@ -441,8 +473,8 @@ class Settings(BaseSettings):
         return None if value == "" else value
 
     @model_validator(mode="after")
-    def _validate_tei_basic_auth_pair(self) -> Settings:
-        """TEI Basic auth is either complete or absent.
+    def _validate_tei_auth(self) -> Settings:
+        """TEI auth is one complete scheme (Basic or bearer) or absent.
 
         Keeping the credential out of endpoint URLs prevents httpx request
         logging, exceptions, and request reprs from disclosing it.
@@ -452,11 +484,21 @@ class Settings(BaseSettings):
             if endpoint.username is not None or endpoint.password is not None:
                 raise ValueError(
                     f"{field_name} must not contain embedded credentials; "
-                    "use tei_basic_auth_username and tei_basic_auth_password"
+                    "use tei_basic_auth_username and tei_basic_auth_password, "
+                    "or tei_bearer_token"
                 )
 
         username = self.tei_basic_auth_username
         password = self.tei_basic_auth_password
+        bearer = self.tei_bearer_token
+        if bearer is not None and (username is not None or password is not None):
+            raise ValueError(
+                "tei_bearer_token and tei_basic_auth_username/tei_basic_auth_password "
+                "are mutually exclusive; configure exactly one TEI auth scheme"
+            )
+        if bearer is not None and not bearer.get_secret_value().strip():
+            raise ValueError("tei_bearer_token must be nonblank")
+
         if (username is None) != (password is None):
             raise ValueError(
                 "tei_basic_auth_username and tei_basic_auth_password must be set together"
@@ -476,6 +518,23 @@ class Settings(BaseSettings):
             self.tei_basic_auth_username,
             self.tei_basic_auth_password.get_secret_value(),
         )
+
+    @property
+    def tei_auth(self) -> httpx.Auth | None:
+        """The single resolved auth for every TEI call path.
+
+        Bearer token, else Basic credentials, else ``None``. The validator
+        above guarantees at most one scheme is configured. Every TEI caller
+        (startup probe, dense/sparse/reranker clients, ops health, live gate,
+        lifecycle runner, vault runtime) must use this rather than building
+        auth from the individual fields.
+        """
+        if self.tei_bearer_token is not None:
+            return TEIBearerAuth(self.tei_bearer_token.get_secret_value())
+        basic = self.tei_basic_auth
+        if basic is not None:
+            return httpx.BasicAuth(*basic)
+        return None
 
     # ------------------------------------------------------------------
     # repr: pydantic-settings already masks SecretStr as ``**********``;

@@ -65,8 +65,12 @@ before you run `docker compose config` or `up`: the secrets (see
 [Secrets and settings](#secrets-and-settings)) and where the models are:
 
 - **Remote models (the default stack):** `TEI_DENSE_URL`, `TEI_SPARSE_URL`,
-  `TEI_RERANKER_URL` and `OLLAMA_URL`, plus `TEI_BASIC_AUTH_USERNAME` and
-  `TEI_BASIC_AUTH_PASSWORD` if your endpoints need them. Then:
+  `TEI_RERANKER_URL` and `OLLAMA_URL`. If your TEI endpoints need auth, set
+  either `TEI_BASIC_AUTH_USERNAME` and `TEI_BASIC_AUTH_PASSWORD` (HTTP Basic)
+  or `TEI_BEARER_TOKEN` (sent as `Authorization: Bearer <token>`, for example
+  a LiteLLM virtual key when TEI sits behind a gateway). Set one scheme, not
+  both: Core refuses to start if the bearer token and a Basic variable are
+  both set. Then:
 
   ```bash
   docker compose up -d --wait
@@ -144,7 +148,7 @@ secrets are mandatory:
 
 Every credential field belongs in your secret manager or your private `.env`,
 never in the repo or in shell history. That includes the optional ones, such as
-`TEI_BASIC_AUTH_PASSWORD` and `LIFECYCLE_LLM_API_KEY`.
+`TEI_BASIC_AUTH_PASSWORD`, `TEI_BEARER_TOKEN` and `LIFECYCLE_LLM_API_KEY`.
 
 `OAUTH_AUTHORITY` is the token issuer: every token's `iss` claim must match
 it. Core's bind address and port, the model names and the data volumes have
