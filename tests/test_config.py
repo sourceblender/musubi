@@ -22,12 +22,14 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
 from musubi import config as config_module
 from musubi.config import Settings, get_settings
 from musubi.retrieve.fast import FastTiming
+from musubi.settings import TEIBearerAuth
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -45,6 +47,7 @@ _ENV_KEYS: tuple[str, ...] = (
     "TEI_RERANKER_URL",
     "TEI_BASIC_AUTH_USERNAME",
     "TEI_BASIC_AUTH_PASSWORD",
+    "TEI_BEARER_TOKEN",
     "OLLAMA_URL",
     "EMBEDDING_MODEL",
     "SPARSE_MODEL",
@@ -255,6 +258,126 @@ def test_tei_basic_auth_refuses_whitespace_only_credentials(
     monkeypatch.setenv(name, value)
     with pytest.raises(ValidationError, match=message):
         get_settings()
+
+
+def test_tei_basic_auth_resolves_to_the_same_basic_header(
+    monkeypatch: pytest.MonkeyPatch, minimal_env: Path, _reset_cache: None
+) -> None:
+    """Basic-only deployments are unchanged: same env names, same header."""
+    monkeypatch.setenv("TEI_BASIC_AUTH_USERNAME", "musubi")
+    monkeypatch.setenv("TEI_BASIC_AUTH_PASSWORD", "do-not-log-this")
+    settings = get_settings()
+    auth = settings.tei_auth
+    assert isinstance(auth, httpx.BasicAuth)
+    request = next(auth.auth_flow(httpx.Request("GET", "https://tei.example.test/info")))
+    expected = httpx.BasicAuth("musubi", "do-not-log-this")
+    expected_request = next(
+        expected.auth_flow(httpx.Request("GET", "https://tei.example.test/info"))
+    )
+    assert request.headers["authorization"] == expected_request.headers["authorization"]
+    assert settings.tei_bearer_token is None
+
+
+def test_tei_auth_is_none_when_no_scheme_configured(minimal_env: Path, _reset_cache: None) -> None:
+    settings = get_settings()
+    assert settings.tei_bearer_token is None
+    assert settings.tei_basic_auth is None
+    assert settings.tei_auth is None
+
+
+def test_tei_bearer_token_resolves_to_bearer_header_and_is_masked(
+    monkeypatch: pytest.MonkeyPatch, minimal_env: Path, _reset_cache: None
+) -> None:
+    monkeypatch.setenv("TEI_BEARER_TOKEN", "sk-do-not-log-this")
+    settings = get_settings()
+    assert settings.tei_basic_auth is None
+    auth = settings.tei_auth
+    assert isinstance(auth, TEIBearerAuth)
+    request = next(auth.auth_flow(httpx.Request("GET", "https://tei.example.test/info")))
+    assert request.headers["authorization"] == "Bearer sk-do-not-log-this"
+    assert "sk-do-not-log-this" not in str(request.url)
+    # Neither the settings repr nor the auth object's repr carries the token.
+    assert "sk-do-not-log-this" not in repr(settings)
+    assert "sk-do-not-log-this" not in str(settings)
+    assert "sk-do-not-log-this" not in repr(settings.tei_bearer_token)
+    assert "sk-do-not-log-this" not in repr(auth)
+    assert "sk-do-not-log-this" not in str(auth)
+
+
+def test_empty_tei_bearer_token_environment_is_absent(
+    monkeypatch: pytest.MonkeyPatch, minimal_env: Path, _reset_cache: None
+) -> None:
+    monkeypatch.setenv("TEI_BEARER_TOKEN", "")
+    settings = get_settings()
+    assert settings.tei_bearer_token is None
+    assert settings.tei_auth is None
+
+
+def test_tei_bearer_token_refuses_whitespace_only(
+    monkeypatch: pytest.MonkeyPatch, minimal_env: Path, _reset_cache: None
+) -> None:
+    monkeypatch.setenv("TEI_BEARER_TOKEN", "   ")
+    with pytest.raises(ValidationError, match="tei_bearer_token must be nonblank"):
+        get_settings()
+
+
+@pytest.mark.parametrize(
+    "basic_env",
+    [
+        {"TEI_BASIC_AUTH_USERNAME": "musubi", "TEI_BASIC_AUTH_PASSWORD": "secret"},
+        {"TEI_BASIC_AUTH_USERNAME": "musubi"},
+        {"TEI_BASIC_AUTH_PASSWORD": "secret"},
+    ],
+    ids=["both-basic-fields", "username-only", "password-only"],
+)
+def test_tei_bearer_token_and_basic_auth_are_mutually_exclusive(
+    basic_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    minimal_env: Path,
+    _reset_cache: None,
+) -> None:
+    monkeypatch.setenv("TEI_BEARER_TOKEN", "sk-do-not-log-this")
+    for name, value in basic_env.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+    message = str(excinfo.value)
+    assert "mutually exclusive" in message
+    assert "sk-do-not-log-this" not in message
+
+
+def test_every_tei_caller_uses_the_single_resolved_tei_auth() -> None:
+    """No TEI path may build its own auth from the Basic fields.
+
+    ``Settings.tei_auth`` is the one place Basic-vs-bearer is resolved; a
+    caller that still reads ``tei_basic_auth`` or constructs ``BasicAuth``
+    would silently send no credential (or the wrong one) to a bearer-only
+    gateway.
+    """
+    src = Path(__file__).resolve().parents[1] / "src" / "musubi"
+    offenders: list[str] = []
+    for path in sorted(src.rglob("*.py")):
+        if path.name == "settings.py" and path.parent == src:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for needle in ("tei_basic_auth", "BasicAuth(", "basic_auth="):
+            if needle in text:
+                offenders.append(f"{path.relative_to(src)}: {needle}")
+    assert offenders == []
+
+    expected_callers = {
+        "api/bootstrap.py",
+        "api/routers/ops.py",
+        "evals/live_gate.py",
+        "lifecycle/runner.py",
+        "vault/runtime.py",
+    }
+    callers = {
+        str(path.relative_to(src))
+        for path in src.rglob("*.py")
+        if "settings.tei_auth" in path.read_text(encoding="utf-8")
+    }
+    assert expected_callers <= callers
 
 
 @pytest.mark.parametrize(

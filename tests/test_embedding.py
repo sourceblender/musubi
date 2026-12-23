@@ -45,6 +45,7 @@ from musubi.embedding import (
     TEISparseClient,
     build_tei_clients,
 )
+from musubi.settings import TEIBearerAuth
 from musubi.store.specs import DENSE_SIZE
 
 # ---------------------------------------------------------------------------
@@ -216,7 +217,7 @@ async def test_tei_basic_auth_covers_info_dense_sparse_and_reranker(
         dense_url="https://inference.example.test/dense",
         sparse_url="https://inference.example.test/sparse",
         reranker_url="https://inference.example.test/reranker",
-        basic_auth=("musubi-v2", "do-not-log-this"),
+        auth=httpx.BasicAuth("musubi-v2", "do-not-log-this"),
     )
     await clients.dense.embed_dense(["hello"])
     await clients.sparse.embed_sparse(["hello"])
@@ -235,6 +236,95 @@ async def test_tei_basic_auth_covers_info_dense_sparse_and_reranker(
     for request in requests:
         assert request.headers["authorization"].startswith("Basic ")
         assert "do-not-log-this" not in str(request.url)
+
+
+async def test_tei_bearer_token_is_a_header_and_never_part_of_the_url(
+    httpx_mock: HTTPXMock,
+) -> None:
+    httpx_mock.add_response(
+        url="https://gateway.example.test/tei/dense/embed",
+        method="POST",
+        json=[[0.0] * DENSE_SIZE],
+    )
+    client = TEIDenseClient(
+        base_url="https://gateway.example.test/tei/dense",
+        auth=TEIBearerAuth("sk-do-not-log-this"),
+    )
+    await client.embed_dense(["hello"])
+    request = httpx_mock.get_request()
+    assert request is not None
+    assert request.headers["authorization"] == "Bearer sk-do-not-log-this"
+    assert "sk-do-not-log-this" not in str(request.url)
+    assert "sk-do-not-log-this" not in repr(request)
+
+
+async def test_tei_bearer_token_covers_info_dense_sparse_and_reranker(
+    httpx_mock: HTTPXMock,
+) -> None:
+    for service in ("dense", "sparse", "reranker"):
+        httpx_mock.add_response(
+            url=f"https://gateway.example.test/tei/{service}/info",
+            method="GET",
+            json={"max_client_batch_size": 32},
+        )
+    httpx_mock.add_response(
+        url="https://gateway.example.test/tei/dense/embed",
+        method="POST",
+        json=[[0.0] * DENSE_SIZE],
+    )
+    httpx_mock.add_response(
+        url="https://gateway.example.test/tei/sparse/embed_sparse",
+        method="POST",
+        json=[[{"index": 3, "value": 0.8}]],
+    )
+    httpx_mock.add_response(
+        url="https://gateway.example.test/tei/reranker/rerank",
+        method="POST",
+        json=[{"index": 0, "score": 0.9}],
+    )
+    clients = build_tei_clients(
+        dense_url="https://gateway.example.test/tei/dense",
+        sparse_url="https://gateway.example.test/tei/sparse",
+        reranker_url="https://gateway.example.test/tei/reranker",
+        auth=TEIBearerAuth("sk-do-not-log-this"),
+    )
+    await clients.dense.embed_dense(["hello"])
+    await clients.sparse.embed_sparse(["hello"])
+    await clients.reranker.rerank("query", ["candidate"])
+
+    requests = httpx_mock.get_requests()
+    assert len(requests) == 6
+    assert {request.url.path for request in requests} == {
+        "/tei/dense/info",
+        "/tei/sparse/info",
+        "/tei/reranker/info",
+        "/tei/dense/embed",
+        "/tei/sparse/embed_sparse",
+        "/tei/reranker/rerank",
+    }
+    for request in requests:
+        assert request.headers["authorization"] == "Bearer sk-do-not-log-this"
+        assert "sk-do-not-log-this" not in str(request.url)
+
+
+async def test_tei_bearer_token_absent_from_embedding_error(
+    httpx_mock: HTTPXMock,
+) -> None:
+    httpx_mock.add_response(
+        url="https://gateway.example.test/tei/dense/embed",
+        method="POST",
+        status_code=401,
+        text="invalid key",
+    )
+    client = TEIDenseClient(
+        base_url="https://gateway.example.test/tei/dense",
+        auth=TEIBearerAuth("sk-do-not-log-this"),
+        retry_backoff=0.0,
+    )
+    with pytest.raises(EmbeddingError) as excinfo:
+        await client.embed_dense(["hello"])
+    assert "sk-do-not-log-this" not in str(excinfo.value)
+    assert "sk-do-not-log-this" not in repr(excinfo.value)
 
 
 async def test_tei_sparse_client_posts_correct_payload_shape(

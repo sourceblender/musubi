@@ -15,7 +15,6 @@ lifecycle worker in the API.
 
 from __future__ import annotations
 
-import httpx
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient
@@ -72,9 +71,7 @@ async def status(
         return StatusResponse(status=overall, components=components)
 
     version = settings.musubi_service_version or None
-    tei_auth = (
-        httpx.BasicAuth(*settings.tei_basic_auth) if settings.tei_basic_auth is not None else None
-    )
+    tei_auth = settings.tei_auth
 
     # Per-service liveness paths. TEI exposes `/health`; Ollama doesn't —
     # it returns 404 on `/health` and 200 on `/api/tags` (empty model list
