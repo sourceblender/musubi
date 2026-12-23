@@ -3,4 +3,4 @@
 See the architecture docs for design and the Test Contracts for behavior.
 """
 
-__version__ = "1.29.0"
+__version__ = "1.30.0"
