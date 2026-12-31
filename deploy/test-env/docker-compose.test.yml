@@ -21,7 +21,7 @@ services:
   # Vector store
   # ----------------------------------------------------------------
   qdrant:
-    image: qdrant/qdrant:v1.15.0
+    image: qdrant/qdrant:v1.21.0
     container_name: musubi-test-qdrant
     ports:
       - "${MUSUBI_TEST_QDRANT_PORT:-6333}:6333"

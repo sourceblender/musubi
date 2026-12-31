@@ -29,7 +29,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from qdrant_client import QdrantClient
+from qdrant_client import QdrantClient, models
 
 from musubi.embedding.fake import FakeEmbedder
 from musubi.planes.artifact.plane import ArtifactPlane
@@ -122,6 +122,16 @@ async def _seed_concept(client: QdrantClient, emb: FakeEmbedder, ns: str, conten
             merged_from=[generate_ksuid() for _ in range(3)],
             state="matured",
         )
+    )
+    # create() always writes "synthesized", which _run's state filter leaves out.
+    client.set_payload(
+        "musubi_concept",
+        {"state": "matured"},
+        points=models.Filter(
+            must=[
+                models.FieldCondition(key="object_id", match=models.MatchValue(value=row.object_id))
+            ]
+        ),
     )
     return row.object_id
 
