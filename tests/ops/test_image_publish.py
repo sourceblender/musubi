@@ -252,6 +252,59 @@ def test_push_digest_extractor_accepts_real_docker_output() -> None:
     assert result.stdout.strip() == digest
 
 
+def _run_publish_step(tmp_path: Path, answers: str) -> tuple[int, int]:
+    """Run the real publish script against a fake docker. ``answers`` is one y/n per digest read,
+    the last one repeating. Returns the exit code and how many reads were made."""
+    publisher = next(step for step in _job_steps() if step.get("name") == "Publish scanned image")
+    digest = "sha256:" + "a" * 64
+    docker = tmp_path / "docker"
+    docker.write_text(
+        f"""#!/bin/bash
+case "$1" in
+  tag) ;;
+  push) echo "main: digest: {digest} size: 2008" ;;
+  manifest)
+    [[ "$*" == "manifest inspect ghcr.io/o/musubi-core@{digest}" ]] || exit 99
+    n=$(cat "$READS"); echo $((n + 1)) > "$READS"
+    [[ $n -lt ${{#ANSWERS}} ]] || n=$((${{#ANSWERS}} - 1))
+    [[ "${{ANSWERS:$n:1}}" == y ]] ;;
+esac
+"""
+    )
+    docker.chmod(0o755)
+    sleep = tmp_path / "sleep"
+    sleep.write_text("#!/bin/bash\n")
+    sleep.chmod(0o755)
+    reads = tmp_path / "reads"
+    reads.write_text("0")
+    result = subprocess.run(
+        ["bash", "-c", publisher["run"]],
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "IMAGE": "ghcr.io/o/musubi-core",
+            "PUBLISH_TAGS": "ghcr.io/o/musubi-core:main",
+            "SCAN_IMAGE": "scan",
+            "GITHUB_OUTPUT": str(tmp_path / "output"),
+            "READS": str(reads),
+            "ANSWERS": answers,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    return result.returncode, int(reads.read_text())
+
+
+def test_publisher_waits_until_the_digest_is_steadily_readable(tmp_path: Path) -> None:
+    # GHCR flips between 200 and 404 at first: one good answer is not enough.
+    assert _run_publish_step(tmp_path, "nynyyyn" + "y") == (0, 7 + 8)
+
+
+def test_publisher_fails_when_the_digest_never_becomes_readable(tmp_path: Path) -> None:
+    assert _run_publish_step(tmp_path, "n") == (1, 90)
+
+
 def test_workflow_grants_security_events_write_for_sarif_upload() -> None:
     """`upload-sarif@v3` requires security-events:write on the job token."""
     perms = _job().get("permissions") or {}

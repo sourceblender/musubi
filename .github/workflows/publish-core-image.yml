@@ -211,6 +211,24 @@ jobs:
           [[ "$published_digest" == sha256:* ]]
           echo "digest=$published_digest" >> "$GITHUB_OUTPUT"
 
+          # GHCR can answer 404 for a digest it accepted seconds ago, and
+          # flips between 200 and 404 while it settles. The steps below all
+          # read by digest, so wait for a steady answer or stop here.
+          seen=0
+          for _ in $(seq 90); do
+            if docker manifest inspect "${IMAGE}@${published_digest}" >/dev/null 2>&1; then
+              seen=$((seen + 1))
+              [[ "$seen" -lt 8 ]] || break
+            else
+              seen=0
+            fi
+            sleep 2
+          done
+          if [[ "$seen" -lt 8 ]]; then
+            echo "::error::${published_digest} was pushed but is not steadily readable by digest"
+            exit 1
+          fi
+
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
         with:
