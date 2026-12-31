@@ -2,8 +2,8 @@
 # For local GPU inference, also use deploy/docker/compose.local-gpu.yml.
 name: musubi
 
-x-core-image: &core-image ghcr.io/sourceblender/musubi-core@sha256:67e9a432f505cad0a44dd0b83a6884bcb43246c4fa4c12af6e5b30877cc9a418
-x-core-version: &core-version v1.29.0
+x-core-image: &core-image ghcr.io/sourceblender/musubi-core@sha256:52504e0a15e6b064e295cc68d2973a1dec59631d1aa7431ec9c3636d9e0c6d30
+x-core-version: &core-version v1.30.0
 x-core-env: &core-env
   QDRANT_HOST: qdrant
   QDRANT_PORT: "6333"
