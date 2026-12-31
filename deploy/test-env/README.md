@@ -11,7 +11,7 @@ The compose stack the integration suite (`tests/integration/`) exercises against
 
 | Service | Image | Purpose |
 |---|---|---|
-| `qdrant` | `qdrant/qdrant:v1.15.0` | Vector store |
+| `qdrant` | `qdrant/qdrant:v1.21.0` | Vector store |
 | `tei-dense` | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.5` | Dense embeddings (BGE-small-en-v1.5, ~130MB) |
 | `tei-sparse` | same image | Sparse embeddings (SPLADE++ EN v1) |
 | `tei-reranker` | same image | Cross-encoder rerank (BGE-reranker-base) |

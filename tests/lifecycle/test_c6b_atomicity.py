@@ -3557,7 +3557,17 @@ def _corrupt_apply(
         payload = dict(k.get("payload") or {})
         mutate(payload, sup)
         k["payload"] = payload
-        return orig(*a, **k)
+        nulls = {key: None for key, value in payload.items() if value is None}
+        if not nulls:
+            return orig(*a, **k)
+        # Qdrant's set_payload drops null values, so a present-null key has to be written with
+        # overwrite_payload. The fence no longer matches after the apply: find the rows first.
+        rows, _ = client.scroll(k["collection_name"], scroll_filter=k["points"], limit=10)
+        result = orig(*a, **k)
+        for row in rows:
+            current = client.retrieve(k["collection_name"], [row.id])[0].payload or {}
+            client.overwrite_payload(k["collection_name"], {**current, **nulls}, points=[row.id])
+        return result
 
     client.set_payload = _partial  # type: ignore[method-assign]
 
