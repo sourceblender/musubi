@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.30.0](https://github.com/sourceblender/musubi/compare/v1.29.0...v1.30.0) (2026-12-31)
+
+
+### Features
+
+* **tei:** optional bearer-token auth for TEI behind a gateway ([#931](https://github.com/sourceblender/musubi/issues/931)) ([c25c87e](https://github.com/sourceblender/musubi/commit/c25c87eb9af83d36cc82b17f7dd7354e7721955b))
+
+
+### Bug Fixes
+
+* **ci:** wait for the pushed digest before signing it ([#934](https://github.com/sourceblender/musubi/issues/934)) ([9fb68f8](https://github.com/sourceblender/musubi/commit/9fb68f856eabfba4fa0440a751954d11fd1ad870))
+* **deps:** update qdrant-client, certifi and fsspec ([#933](https://github.com/sourceblender/musubi/issues/933)) ([2cbbd11](https://github.com/sourceblender/musubi/commit/2cbbd11242543539f20ec6fac3b34d837eadb84a))
+
 ## [1.29.0](https://github.com/sourceblender/musubi/compare/v1.28.0...v1.29.0) (2026-10-02)
 
 
